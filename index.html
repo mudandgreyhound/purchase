@@ -1414,8 +1414,7 @@ function renderExec(app, k, pr, po, prAll){
 
   // ---- การ์ด PR: ทุกสถานะ (fact_pr_doc) ถ้า API รองรับ · ไม่งั้นเฉพาะที่อนุมัติแล้ว ----
   const prOpened = pr && (+pr.pr_count)
-    ? `<div style="margin-top:6px">อนุมัติแล้วเปิด PO ไป ${sharePct(+pr.converted_pr_amount, +pr.pr_amount)}
-         · รอเปิด PO ${fmtN((+pr.waiting_count||0)+(+pr.partial_count||0))} ใบ</div>` : "";
+    ? `<div style="margin-top:6px">อนุมัติแล้วเปิด PO ไป ${sharePct(+pr.converted_pr_amount, +pr.pr_amount)} ของยอดอนุมัติ</div>` : "";
   let prCard = "";
   if(prAll){
     const t = +prAll.pr_amount;
@@ -1449,7 +1448,6 @@ function renderExec(app, k, pr, po, prAll){
   let poCard = "";
   if(po){
     const t = +po.po_amount;
-    const noPr = (+po.purch_nopr_amount||0) + (+po.shop_amount||0);
     const bar = PRPO_SRC.map(([key,,c]) => {
       const w = t ? (+po[key+"_amount"]||0)/t*100 : 0;
       return w > 0 ? `<div style="width:${w.toFixed(2)}%;background:var(${c})"></div>` : "";
@@ -1461,11 +1459,52 @@ function renderExec(app, k, pr, po, prAll){
         <div class="ex-sub">Purchase Order · ${fmtN(po.po_count)} ใบ · ตามวันที่สร้าง PO · ไม่นับบรรทัดที่ยกเลิก
           ${(+po.po_count) ? `
             <div style="display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--surface-2);margin:8px 0 2px">${bar}</div>
-            ${PRPO_SRC.map(([key, label, c]) => splitRow(`var(${c})`, label, po[key+"_amount"], t, "", key==="purch_nopr")).join("")}
-            ${noPr > 0 ? `<div style="margin-top:6px"><b style="color:var(--c2)">ไม่ผ่าน PR รวม ${fmtB(noPr)} · ${sharePct(noPr, t)}</b></div>` : ""}`
+            ${PRPO_SRC.map(([key, label, c]) => splitRow(`var(${c})`, label, po[key+"_amount"], t, "", key==="purch_nopr")).join("")}`
             : noAx40}</div>
       </div>`;
   }
+  // ---- การ์ดเรื่องที่ต้องตามงาน (ซ่อนทั้งชุดถ้าแบรนด์ไม่มีระบบ PR/PO เช่น GHF) ----
+  const hasPrpo = (prAll && +prAll.pr_count) || (pr && +pr.pr_count) || (po && +po.po_count);
+  const jumpHint = `<span style="font-weight:400;color:var(--muted);font-size:11px">คลิกดูรายการ ›</span>`;
+  const okOr = (v, c) => (+v) > 0 ? c : "var(--c3)";
+  let followCards = "";
+  if(hasPrpo && prAll){
+    // PR รออนุมัติ (+ ร่างที่ยังไม่ส่งอนุมัติ) — ยังไม่มีหน้ารายการ จึงไม่ให้คลิก
+    followCards += `
+      <div class="exec-card">
+        <div class="ex-label">PR รออนุมัติ</div>
+        <div class="ex-value" style="color:${okOr(prAll.pending_amount, "var(--c5)")}">${fmtB(prAll.pending_amount)}</div>
+        <div class="ex-sub">ส่งอนุมัติแล้ว ยังไม่ผ่านสายอนุมัติ · ${fmtN(prAll.pending_count)} ใบ · ตามวันที่สร้าง PR
+          ${(+prAll.draft_count) ? `<div style="margin-top:6px">${dot("var(--muted)")}ร่าง ยังไม่ส่งอนุมัติ <b style="color:var(--ink-2)">${fmtB(prAll.draft_amount)}</b> · ${fmtN(prAll.draft_count)} ใบ</div>` : ""}</div>
+      </div>`;
+  }
+  if(hasPrpo && pr){
+    // PR อนุมัติแล้วแต่ยังไม่เปิด PO = ชุดเดียวกับรายการ "ยังไม่ครบ" ในแท็บ PR ↔ PO (รอเปิด + บางส่วน + PO ถูกยกเลิก)
+    const wAmt = (+pr.waiting_amount||0) + (+pr.partial_open_amount||0) + (+pr.cancelled_amount||0);
+    const wCnt = (+pr.waiting_count||0) + (+pr.partial_count||0) + (+pr.cancelled_count||0);
+    const parts = [["รอทั้งใบ", pr.waiting_count], ["เปิดบางส่วน", pr.partial_count], ["PO ถูกยกเลิก", pr.cancelled_count]]
+      .filter(([, n]) => +n).map(([l, n]) => `${l} ${fmtN(n)}`).join(" · ");
+    followCards += `
+      <div class="exec-card ${wCnt ? "clickable-card" : ""}" id="prWaitCard">
+        <div class="ex-label">อนุมัติแล้ว ยังไม่เปิด PO ${wCnt ? jumpHint : ""}</div>
+        <div class="ex-value" style="color:${okOr(wAmt, "var(--c4)")}">${fmtB(wAmt)}</div>
+        <div class="ex-sub">PR อนุมัติแล้วแต่ยังไม่ถูกดึงไปเปิด PO · ${fmtN(wCnt)} ใบ${parts ? "<br>" + parts : ""}</div>
+      </div>`;
+  }
+  if(hasPrpo && po){
+    const t = +po.po_amount;
+    const noPr = (+po.purch_nopr_amount||0) + (+po.shop_amount||0);
+    const mixed = +po.mixed_count ? ` + บางบรรทัดของ ${fmtN(po.mixed_count)} ใบ` : "";
+    followCards += `
+      <div class="exec-card ${+po.purch_nopr_amount ? "clickable-card" : ""}" id="poNoPrCard">
+        <div class="ex-label">PO ไม่ผ่าน PR ${+po.purch_nopr_amount ? jumpHint : ""}</div>
+        <div class="ex-value" style="color:${okOr(noPr, "var(--c2)")}">${fmtB(noPr)}</div>
+        <div class="ex-sub">${sharePct(noPr, t)} ของยอด PO ทั้งหมด · ตามวันที่สร้าง PO
+          ${(+po.purch_nopr_amount) ? `<div style="margin-top:6px">${dot("var(--c2)")}จัดซื้อเปิดตรง ไม่มี PR <b style="color:var(--c2)">${fmtB(po.purch_nopr_amount)}</b> · ${fmtN(po.purch_nopr_count)} ใบ${mixed}</div>` : ""}
+          ${(+po.shop_amount) ? `<div style="margin-top:2px">${dot("var(--c1)")}สาขาสั่งตรง PO-SH <b style="color:var(--ink-2)">${fmtB(po.shop_amount)}</b> · ${fmtN(po.shop_count)} ใบ <span style="color:var(--muted)">(ไม่ผ่าน PR ตามระบบ)</span></div>` : ""}</div>
+      </div>`;
+  }
+
   // PPV: บวก = จ่ายแพงกว่ามาตรฐาน (ไม่ดี=แดง), ลบ = ถูกกว่า (ดี=เขียว)
   const ppvColor = k.ppv_pct==null ? "var(--ink)" : (k.ppv_pct>2?"var(--c4)":k.ppv_pct<-2?"var(--c3)":"var(--c2)");
   const otColor  = k.ontime_pct==null ? "var(--ink)" : (k.ontime_pct>=90?"var(--c3)":k.ontime_pct>=75?"var(--c2)":"var(--c4)");
@@ -1474,6 +1513,7 @@ function renderExec(app, k, pr, po, prAll){
     <div class="exec-grid">
       ${prCard}
       ${poCard}
+      ${followCards}
       <div class="exec-card">
         <div class="ex-label">มูลค่าจัดซื้อ (รับจริง)</div>
         <div class="ex-value">${fmtB(k.total_purchase)}</div>
@@ -1533,6 +1573,10 @@ function renderExec(app, k, pr, po, prAll){
     const el=document.getElementById(id);
     if(el) el.onclick=()=>activateTab("prpo");
   });
+  const pw=document.getElementById("prWaitCard");
+  if(pw && pw.classList.contains("clickable-card")) pw.onclick=()=>{ prpoStatus="open"; prpoJump="prpoStatusSel"; activateTab("prpo"); };
+  const pn=document.getElementById("poNoPrCard");
+  if(pn && pn.classList.contains("clickable-card")) pn.onclick=()=>{ prpoPoSrc="purch_nopr"; prpoJump="prpoPoSrcSel"; activateTab("prpo"); };
   const pc=document.getElementById("ppvCard");
   if(pc && pc.classList.contains("clickable-card")) pc.onclick=()=>openPpvDetail(lastBrand);
   const dc=document.getElementById("deadCard");
@@ -1689,6 +1733,7 @@ const PRPO_ST = {
 const prpoEsc = s => String(s==null?"":s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const prpoBadge = st => { const x = PRPO_ST[st] || [st, ""]; return `<span class="badge" style="${x[1]}">${x[0]}</span>`; };
 let prpoStatus = "open";
+let prpoJump = null;   // id ที่จะเลื่อนไปหลังเปิดแท็บ PR ↔ PO (คลิกจากการ์ดหน้าภาพรวมผู้บริหาร)
 
 async function loadPrpo(brand){
   lastBrand = brand;
@@ -1707,6 +1752,7 @@ async function loadPrpo(brand){
     renderPrpo(app, k, mon, grp, price, nopr);
     loadPrpoList(brand);
   }catch(e){
+    prpoJump = null;
     if(String(e.message).includes("404")){
       app.innerHTML = `<div class="err">แบรนด์นี้ไม่มีระบบ PR อนุมัติใน AX 4.0 (เช่น GHF ที่ใช้ AX 6.3)</div>`; return;
     }
@@ -1819,6 +1865,10 @@ function renderPrpo(app, k, mon, grp, price, nopr){
   const sel = document.getElementById("prpoStatusSel");
   sel.value = prpoStatus;
   sel.onchange = () => { prpoStatus = sel.value; loadPrpoList(lastBrand); };
+  if(prpoJump){
+    const el = document.getElementById(prpoJump); prpoJump = null;
+    if(el) el.scrollIntoView({behavior:"smooth", block:"start"});
+  }
 }
 
 function drawPrpoMonthly(rows){
