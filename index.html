@@ -1388,21 +1388,48 @@ async function loadExec(brand){
   const app = document.getElementById("app");
   app.innerHTML = `<div class="loading">กำลังโหลด KPI ${brand==="ALL"?"ทุกแบรนด์":brand}…</div>`;
   try{
-    const k = await api(`/api/exec/kpi?brand=${brand}${dp()}`);
-    renderExec(app, k);
+    // ยอด PR / PO ใช้ endpoint เดียวกับแท็บ PR ↔ PO (ตัวเลขตรงกัน) — โหลดไม่ได้ = ซ่อนการ์ด ไม่ทำให้หน้าพัง
+    const [k, pr, po] = await Promise.all([
+      api(`/api/exec/kpi?brand=${brand}${dp()}`),
+      api(`/api/prpo/kpi?brand=${brand}${dp()}`).catch(()=>null),
+      api(`/api/prpo/nopr?brand=${brand}${dp()}`).catch(()=>null),
+    ]);
+    renderExec(app, k, pr, po && po.total);
   }catch(e){
     handleLoadError(app, brand, e);
   }
 }
 
-function renderExec(app, k){
+function renderExec(app, k, pr, po){
   const fmtPct = v => v==null ? "—" : (v>0?"+":"")+(+v).toFixed(1)+"%";
+  const sharePct = (a,b) => (+b) ? (a/b*100).toFixed(1)+"%" : "—";
+  const prpoHint = `<span style="font-weight:400;color:var(--muted);font-size:11px">คลิกดู PR ↔ PO ›</span>`;
+  const noAx40 = `<br><span style="color:var(--muted)">ข้อมูล PR/PO มีเฉพาะ AX 4.0: GHC, ABP, MUD, DD, GS</span>`;
+  const prCard = pr ? `
+      <div class="exec-card clickable-card" id="prTotalCard">
+        <div class="ex-label">PR ทั้งหมด (อนุมัติแล้ว) ${prpoHint}</div>
+        <div class="ex-value">${fmtB(pr.pr_amount)}</div>
+        <div class="ex-sub">Purchase Requisition · ${fmtN(pr.pr_count)} ใบ · ตามวันที่สร้าง PR
+          ${(+pr.pr_count) ? `<br>เปิด PO แล้ว ${sharePct(+pr.converted_pr_amount, +pr.pr_amount)} ของยอด PR
+            · รอเปิด ${fmtN((+pr.waiting_count||0)+(+pr.partial_count||0))} ใบ` : noAx40}</div>
+      </div>` : "";
+  const poCard = po ? `
+      <div class="exec-card clickable-card" id="poTotalCard">
+        <div class="ex-label">PO ทั้งหมด ${prpoHint}</div>
+        <div class="ex-value">${fmtB(po.po_amount)}</div>
+        <div class="ex-sub">Purchase Order · ${fmtN(po.po_count)} ใบ · ตามวันที่สร้าง PO · ไม่นับบรรทัดที่ยกเลิก
+          ${(+po.po_count) ? `<br>มาจาก PR ${sharePct(+po.from_pr_amount, +po.po_amount)}
+            · ไม่มี PR ${sharePct(+po.purch_nopr_amount, +po.po_amount)}
+            · สาขา PO-SH ${sharePct(+po.shop_amount, +po.po_amount)}` : noAx40}</div>
+      </div>` : "";
   // PPV: บวก = จ่ายแพงกว่ามาตรฐาน (ไม่ดี=แดง), ลบ = ถูกกว่า (ดี=เขียว)
   const ppvColor = k.ppv_pct==null ? "var(--ink)" : (k.ppv_pct>2?"var(--c4)":k.ppv_pct<-2?"var(--c3)":"var(--c2)");
   const otColor  = k.ontime_pct==null ? "var(--ink)" : (k.ontime_pct>=90?"var(--c3)":k.ontime_pct>=75?"var(--c2)":"var(--c4)");
   const fillColor= k.fill_pct==null ? "var(--ink)" : (k.fill_pct>=95?"var(--c3)":k.fill_pct>=80?"var(--c2)":"var(--c4)");
   app.innerHTML = `
     <div class="exec-grid">
+      ${prCard}
+      ${poCard}
       <div class="exec-card">
         <div class="ex-label">มูลค่าจัดซื้อ (รับจริง)</div>
         <div class="ex-value">${fmtB(k.total_purchase)}</div>
@@ -1458,6 +1485,10 @@ function renderExec(app, k){
       </div>`:''}
     </div>`;
 
+  ["prTotalCard","poTotalCard"].forEach(id=>{
+    const el=document.getElementById(id);
+    if(el) el.onclick=()=>activateTab("prpo");
+  });
   const pc=document.getElementById("ppvCard");
   if(pc && pc.classList.contains("clickable-card")) pc.onclick=()=>openPpvDetail(lastBrand);
   const dc=document.getElementById("deadCard");
