@@ -252,6 +252,17 @@
 </div>
 
 <!-- modal: จัดการผู้ใช้ (admin) -->
+<div class="modal-bg umodal" id="budgetBg">
+  <div class="modal" style="max-width:1180px">
+    <div class="modal-head">
+      <div><h3>ตั้ง Budget จัดซื้อ รายแบรนด์ / เดือน</h3>
+        <div class="msub">ใช้เทียบกับยอด PO ทั้งหมด (ตามวันที่สร้าง PO, ไม่นับบรรทัดยกเลิก) ในแท็บ PR ↔ PO · เว้นว่าง = ไม่ตั้ง budget</div></div>
+      <button class="modal-x" id="budgetX" title="ปิด">✕</button>
+    </div>
+    <div class="modal-body" id="budgetBody" style="max-height:70vh"></div>
+  </div>
+</div>
+
 <div class="modal-bg umodal" id="usersBg">
   <div class="modal">
     <div class="modal-head">
@@ -1916,13 +1927,18 @@ function prpoNoprHtml(n){
         <div class="value" style="color:var(${c})">${prpoShare(t[key+"_share"])}</div>
         <div class="sub">${fmtB(t[key+"_amount"])} · ${fmtN(cnt[key])} ใบ</div>
         <div class="sub" style="font-size:11px">${desc}</div></div>`).join("");
+  const hasBud = (n.monthly||[]).some(m => m.budget != null);
   const rows = (n.monthly||[]).map(m => `<tr><td style="white-space:nowrap">${prpoEsc(m.yr_mth)}</td>
       <td class="num">${fmtB(m.po_amount)}</td>
       ${PRPO_SRC.map(([key]) => `<td class="num">${fmtB(m[key+"_amount"])}<div class="sub" style="font-size:11px">${prpoShare(m[key+"_share"])}</div></td>`).join("")}
+      ${hasBud ? `<td class="num">${m.budget!=null ? fmtB(m.budget) + `<div class="sub" style="font-size:11px;${+m.po_amount > +m.budget ? "color:"+BUD_OVER+";font-weight:600" : ""}">ใช้ ${prpoShare(+m.budget ? m.po_amount/m.budget*100 : null)}</div>` : '<span style="color:var(--muted)">—</span>'}</td>` : ""}
     </tr>`).join("");
   return `
     <div class="panel">
-      ${head}
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
+        <div style="flex:1;min-width:280px">${head}</div>
+        ${prpoBudgetBox(t)}
+      </div>
       <div class="sub" style="margin-bottom:10px">ยอด PO ทั้งหมด <b>${fmtB(t.po_amount)}</b> (${fmtN(t.po_count)} ใบ, ไม่นับบรรทัดที่ยกเลิก)
         แยกตามว่ามาจาก PR หรือไม่ · กรองตาม<b>วันที่สร้าง PO</b>${+t.mixed_count ? ` · ${fmtN(t.mixed_count)} ใบมี PR แค่บางบรรทัด — ส่วนที่ไม่มี PR นับใน "จัดซื้อเปิดตรง"` : ""}</div>
       <div style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--surface-2);margin-bottom:12px">${bar}</div>
@@ -1935,11 +1951,131 @@ function prpoNoprHtml(n){
         <div><div class="chart-box" style="height:280px"><canvas id="prpoNoprChart"></canvas></div></div>
         <div class="prpo-scroll" style="overflow:auto;max-height:300px">
           <table><thead><tr><th>เดือน</th><th class="num">PO ทั้งหมด</th><th class="num">มาจาก PR</th>
-            <th class="num">จัดซื้อไม่มี PR</th><th class="num">สาขา PO-SH</th></tr></thead>
+            <th class="num">จัดซื้อไม่มี PR</th><th class="num">สาขา PO-SH</th>${hasBud ? '<th class="num">Budget</th>' : ""}</tr></thead>
             <tbody>${rows}</tbody></table>
         </div>
       </div>
     </div>`;
+}
+
+// ---- Budget: กล่องเทียบยอด PO กับ budget (มุมขวาบนของภาพรวม PO) ----
+const BUD_OVER = "#c0392b";
+const TH_MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const ymLabel = ym => { const [y,m] = String(ym).split("-"); return TH_MON[+m-1] + "'" + y.slice(2); };
+function prpoBudgetBox(t){
+  const isAdmin = authUser && authUser.role==="admin";
+  const setBtn = label => isAdmin
+    ? `<a href="#" onclick="openBudget(${+String(t.budget_ym_to||"").slice(0,4)||"null"});return false" style="font-size:12px;color:var(--accent)">${label}</a>` : "";
+  const span = (t.budget_ym_from && t.budget_ym_to)
+    ? (t.budget_ym_from===t.budget_ym_to ? ymLabel(t.budget_ym_from) : ymLabel(t.budget_ym_from) + " – " + ymLabel(t.budget_ym_to)) : "";
+  if(t.budget == null){
+    return isAdmin ? `<div style="border:1px dashed var(--border);border-radius:10px;padding:10px 14px;min-width:260px;font-size:12px;color:var(--ink-2)">
+        ยังไม่ได้ตั้ง Budget ${span ? "ของ " + span : ""}<br>${setBtn("＋ ตั้ง Budget")}</div>` : "";
+  }
+  const bud = +t.budget, used = +(t.budget_po_amount != null ? t.budget_po_amount : t.po_amount) || 0, pct = bud ? used/bud*100 : 0, over = used > bud;
+  const color = over ? BUD_OVER : "var(--c3)";
+  // ถ้าบางเดือนในช่วงยังไม่ตั้ง budget → บอกไว้ (ยอด PO ของเดือนนั้นยังรวมอยู่)
+  const nMon = (() => { if(!t.budget_ym_from || !t.budget_ym_to) return 0;
+    const [y1,m1] = t.budget_ym_from.split("-").map(Number), [y2,m2] = t.budget_ym_to.split("-").map(Number);
+    return (y2-y1)*12 + (m2-m1) + 1; })();
+  const nSet = (t.budget_months||[]).length;
+  return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 14px;min-width:300px;max-width:380px;background:var(--surface-2)">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px">
+        <div style="font-size:12px;color:var(--ink-2)">Budget <b style="color:var(--ink)">${span}</b></div>
+        ${setBtn("แก้ไข")}
+      </div>
+      <div style="font-size:22px;font-weight:700;margin:2px 0">${fmtB(bud)}</div>
+      <div style="height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin:6px 0">
+        <div style="width:${Math.min(pct,100)}%;height:100%;background:${color}"></div></div>
+      <div style="font-size:12px;display:flex;justify-content:space-between;gap:8px">
+        <span>ใช้ไป <b>${fmtB(used)}</b> (<b style="color:${color}">${pct.toFixed(1)}%</b>)</span>
+        <span>${over ? `<b style="color:${BUD_OVER}">เกิน ${fmtB(used-bud)}</b>` : `คงเหลือ <b>${fmtB(bud-used)}</b>`}</span>
+      </div>
+      ${nMon && nSet < nMon ? `<div style="font-size:11px;color:var(--c2);margin-top:4px">ตั้ง budget ไว้ ${nSet} จาก ${nMon} เดือน — เทียบเฉพาะยอด PO ของ ${(t.budget_months||[]).map(ymLabel).join(", ")}</div>` : ""}
+      <div style="font-size:11px;color:var(--muted);margin-top:2px">budget ทั้งเดือน เทียบกับยอด PO ทั้งหมด (ทุกที่มา) ในช่วงวันที่ที่เลือก</div>
+    </div>`;
+}
+
+// ---- หน้าตั้ง Budget (admin): แบรนด์ × 12 เดือน ของปีที่เลือก ----
+let budgetYear = new Date().getFullYear();
+const budFmt = v => v==null || v==="" ? "" : Number(v).toLocaleString("en-US",{maximumFractionDigits:2});
+const budParse = s => { s = String(s||"").replace(/[,\s฿]/g,""); if(s==="") return null;
+  const n = Number(s); return isFinite(n) && n >= 0 ? n : NaN; };
+async function openBudget(year){
+  if(year) budgetYear = year;
+  document.getElementById("budgetBg").classList.add("show");
+  const body = document.getElementById("budgetBody");
+  body.innerHTML = `<div class="loading">กำลังโหลด…</div>`;
+  try{
+    const [rows, brands] = await Promise.all([api(`/api/admin/budget?year=${budgetYear}`), api("/api/brands")]);
+    renderBudget(rows, brands);
+  }catch(ex){ body.innerHTML = `<div class="err">${prpoEsc(ex.message)}</div>`; }
+}
+document.getElementById("budgetX").onclick = () => document.getElementById("budgetBg").classList.remove("show");
+
+function renderBudget(rows, brands){
+  const body = document.getElementById("budgetBody");
+  const val = {}; rows.forEach(r => val[r.brand_code + "|" + r.yr_mth] = +r.budget);
+  const months = TH_MON.map((_,i) => budgetYear + "-" + String(i+1).padStart(2,"0"));
+  const cell = (b, ym) => { const v = val[b+"|"+ym];
+    return `<td style="padding:3px"><input class="bud-in" data-b="${prpoEsc(b)}" data-ym="${ym}" data-orig="${v!=null?v:""}"
+      value="${budFmt(v)}" inputmode="decimal" style="width:96px;text-align:right;padding:5px 6px;font-size:12px;box-sizing:border-box"></td>`; };
+  const trs = brands.map(b => `<tr><td style="white-space:nowrap;font-weight:600;position:sticky;left:0;background:var(--surface);z-index:1" title="${prpoEsc(b.brand_name)}">${prpoEsc(b.brand_code)}</td>
+      ${months.map(ym => cell(b.brand_code, ym)).join("")}
+      <td class="num bud-tot" data-b="${prpoEsc(b.brand_code)}" style="white-space:nowrap;font-weight:600"></td>
+      <td style="padding:3px"><button class="iconbtn bud-fill" data-b="${prpoEsc(b.brand_code)}" title="คัดลอกค่าเดือนแรกที่กรอกไปทุกเดือนที่ว่าง" style="font-size:11px;padding:4px 7px">เติม →</button></td></tr>`).join("");
+  body.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+      <button class="iconbtn" id="budPrev">◀</button><b style="font-size:16px">ปี ${budgetYear}</b><button class="iconbtn" id="budNext">▶</button>
+      <span style="font-size:12px;color:var(--ink-2);margin-left:8px">หน่วย: บาท · กรอกตัวเลข (ใส่ , ได้) · ลบตัวเลขออก = ยกเลิก budget เดือนนั้น</span>
+    </div>
+    <div style="overflow:auto">
+      <table><thead><tr><th style="position:sticky;left:0;background:var(--surface);z-index:2">แบรนด์</th>${months.map(ym => `<th class="num">${ymLabel(ym)}</th>`).join("")}<th class="num">รวมทั้งปี</th><th></th></tr></thead>
+        <tbody>${trs}</tbody></table>
+    </div>
+    <div style="display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:12px">
+      <span class="gate-err" id="budErr" style="margin:0"></span>
+      <span id="budMsg" style="font-size:12px;color:var(--ink-2)"></span>
+      <button class="btn-primary" id="budSave">บันทึก</button>
+    </div>`;
+  const ins = [...body.querySelectorAll(".bud-in")];
+  const recalc = () => {
+    body.querySelectorAll(".bud-tot").forEach(td => {
+      const tot = ins.filter(i => i.dataset.b===td.dataset.b).reduce((a,i) => a + (budParse(i.value)||0), 0);
+      td.textContent = tot ? fmtB(tot) : "—"; });
+    const dirty = ins.filter(isDirty).length;
+    document.getElementById("budMsg").textContent = dirty ? `แก้ไข ${dirty} ช่อง (ยังไม่บันทึก)` : "";
+  };
+  const isDirty = i => { const a = budParse(i.value), o = i.dataset.orig==="" ? null : +i.dataset.orig; return a !== o; };
+  ins.forEach(i => {
+    i.oninput = () => { i.style.borderColor = Number.isNaN(budParse(i.value)) ? BUD_OVER : ""; recalc(); };
+    i.onblur = () => { const n = budParse(i.value); if(n!=null && !Number.isNaN(n)) i.value = budFmt(n); };
+    i.onfocus = () => i.select();
+  });
+  body.querySelectorAll(".bud-fill").forEach(btn => btn.onclick = () => {
+    const row = ins.filter(i => i.dataset.b===btn.dataset.b);
+    const src = row.find(i => budParse(i.value) != null && !Number.isNaN(budParse(i.value)));
+    if(!src) return;
+    row.forEach(i => { if(budParse(i.value) == null) i.value = src.value; }); recalc();
+  });
+  recalc();
+  document.getElementById("budPrev").onclick = () => confirmLeave() && openBudget(budgetYear - 1);
+  document.getElementById("budNext").onclick = () => confirmLeave() && openBudget(budgetYear + 1);
+  const confirmLeave = () => !ins.some(isDirty) || confirm("มีช่องที่แก้แล้วยังไม่บันทึก — ทิ้งการแก้ไข?");
+  document.getElementById("budSave").onclick = async () => {
+    const err = document.getElementById("budErr"); err.textContent = "";
+    if(ins.some(i => Number.isNaN(budParse(i.value)))){ err.textContent = "มีช่องที่ไม่ใช่ตัวเลข (ขอบแดง)"; return; }
+    const items = ins.filter(isDirty).map(i => ({brand_code: i.dataset.b, yr_mth: i.dataset.ym, budget: budParse(i.value)}));
+    if(!items.length){ err.textContent = "ยังไม่มีอะไรเปลี่ยน"; return; }
+    const btn = document.getElementById("budSave"); btn.disabled = true;
+    try{
+      await apiSend("/api/admin/budget", "PUT", {items});
+      ins.forEach(i => { const n = budParse(i.value); i.dataset.orig = n==null ? "" : n; });
+      recalc(); document.getElementById("budMsg").textContent = `บันทึกแล้ว ${items.length} ช่อง`;
+      if(lastBrand && currentTab === "prpo") load(lastBrand);
+    }catch(ex){ err.textContent = ex.message; }
+    finally{ btn.disabled = false; }
+  };
 }
 
 function drawPrpoNopr(rows){
@@ -1948,10 +2084,13 @@ function drawPrpoNopr(rows){
     type: "bar",
     data: { labels: rows.map(r=>r.yr_mth),
       datasets: PRPO_SRC.map(([key, label, c]) => ({label, data: rows.map(r=>+r[key+"_amount"]||0),
-        share: rows.map(r=>r[key+"_share"]), backgroundColor: cv(c), stack: "s", borderRadius: 3})) },
+        share: rows.map(r=>r[key+"_share"]), backgroundColor: cv(c), stack: "s", borderRadius: 3}))
+        .concat(rows.some(r=>r.budget!=null) ? [{type: "line", label: "Budget", data: rows.map(r=>r.budget!=null ? +r.budget : null),
+          borderColor: cv("--ink-2"), backgroundColor: cv("--ink-2"), borderDash: [6,4], borderWidth: 2,
+          pointRadius: 3, spanGaps: false, stack: "budget", order: -1}] : []) },
     options: { responsive: true, maintainAspectRatio: false,
       plugins: { legend: { labels: { color: inkColor(), boxWidth: 12 } },
-        tooltip: { callbacks: { label: c => " " + c.dataset.label + ": " + fmtB(c.parsed.y) + " (" + prpoShare(c.dataset.share[c.dataIndex]) + ")" } } },
+        tooltip: { callbacks: { label: c => " " + c.dataset.label + ": " + fmtB(c.parsed.y) + (c.dataset.share ? " (" + prpoShare(c.dataset.share[c.dataIndex]) + ")" : "") } } },
       scales: { x: { stacked: true, grid: { color: gridColor() }, ticks: { color: inkColor() } },
         y: { stacked: true, grid: { color: gridColor() }, ticks: { color: inkColor(), callback: v => "฿" + (v/1e6).toFixed(1) + "M" } } } }
   });
@@ -2271,11 +2410,13 @@ function renderUserChip(){
   box.innerHTML = `
     <span class="uchip">${authUser.username}${isAdmin?' <span class="role">ADMIN</span>':''}</span>
     ${isAdmin?'<button class="iconbtn" id="btnUsers" title="จัดการผู้ใช้">👥</button>':''}
+    ${isAdmin?'<button class="iconbtn" id="btnBudget" title="ตั้ง Budget รายแบรนด์/เดือน">💰</button>':''}
     <button class="iconbtn" id="btnChpw" title="เปลี่ยนรหัสผ่าน">🔑</button>
     <button class="iconbtn" id="btnLogout" title="ออกจากระบบ">ออก</button>`;
   document.getElementById("btnLogout").onclick=()=>doLogout();
   document.getElementById("btnChpw").onclick=()=>openChangePw(false);
   if(isAdmin) document.getElementById("btnUsers").onclick=openUsers;
+  if(isAdmin) document.getElementById("btnBudget").onclick=()=>openBudget();
 }
 
 function afterLogin(){
